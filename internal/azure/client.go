@@ -218,6 +218,19 @@ func (c *Client) ListSubscriptions(ctx context.Context) ([]Subscription, error) 
 	return subscriptions, nil
 }
 
+// SetAzureCliSubscription sets the active subscription in Azure CLI
+func (c *Client) SetAzureCliSubscription(ctx context.Context, subscriptionID string) error {
+	// Use Azure CLI to set the active subscription
+	cmd := exec.CommandContext(ctx, "az", "account", "set", "--subscription", subscriptionID)
+
+	output, err := cmd.CombinedOutput()
+	if err != nil {
+		return fmt.Errorf("failed to set Azure CLI subscription: %w (output: %s)", err, string(output))
+	}
+
+	return nil
+}
+
 // StreamContainerAppLogs streams logs from a container app using Azure CLI
 // Returns two channels: one for log lines and one for errors
 func (c *Client) StreamContainerAppLogs(ctx context.Context, resourceGroup, appName, revisionName, replicaName, containerName string) (<-chan string, <-chan error) {

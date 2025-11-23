@@ -233,6 +233,18 @@ func (v *SubscriptionsView) performSwitch(sub azure.Subscription) {
 		return
 	}
 
+	// Switch Azure CLI to use the new subscription
+	azCtx, cancel := context.WithTimeout(v.app.GetContext(), 30*time.Second)
+	defer cancel()
+
+	client := v.app.GetAzureClient()
+	if client != nil {
+		if err := client.SetAzureCliSubscription(azCtx, sub.ID); err != nil {
+			v.app.ShowError(fmt.Sprintf("Failed to switch Azure CLI subscription: %v", err))
+			return
+		}
+	}
+
 	// Initialize Azure client with the new subscription
 	if err := v.app.SwitchContext(contextName); err != nil {
 		v.app.ShowError(fmt.Sprintf("Failed to initialize Azure client: %v", err))
