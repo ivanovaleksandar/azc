@@ -66,14 +66,11 @@ func (v *ContainerAppsView) setupTable() {
 			case 'r':
 				go v.refresh()
 				return nil
-			case 'd':
-				v.deleteSelected()
-				return nil
-			case 'l':
-				v.showLogs()
-				return nil
-			case 's':
-				v.showSelected()
+			// case 'd':
+			// 	v.deleteSelected()
+			// 	return nil
+			case 'i':
+				v.showDetails()
 				return nil
 			case '/':
 				v.startFilter()
@@ -83,7 +80,7 @@ func (v *ContainerAppsView) setupTable() {
 				return nil
 			}
 		case tcell.KeyEnter:
-			v.showSelected()
+			v.showRevisions()
 			return nil
 		case tcell.KeyEsc:
 			if v.filterStr != "" {
@@ -261,8 +258,8 @@ func (v *ContainerAppsView) getSelectedApp() *model.ContainerApp {
 	return v.apps[row-1]
 }
 
-// showSelected shows details of the selected app
-func (v *ContainerAppsView) showSelected() {
+// showDetails shows details of the selected app
+func (v *ContainerAppsView) showDetails() {
 	app := v.getSelectedApp()
 	if app == nil {
 		return
@@ -356,15 +353,15 @@ func (v *ContainerAppsView) performStop(app *model.ContainerApp) {
 	v.refresh()
 }
 
-// showLogs shows logs for the selected app
-func (v *ContainerAppsView) showLogs() {
+// showRevisions shows revisions and replicas for the selected app
+func (v *ContainerAppsView) showRevisions() {
 	app := v.getSelectedApp()
 	if app == nil {
 		return
 	}
 
-	// TODO: Implement log viewing
-	v.app.ShowInfo("Logs", "Log viewing coming soon!")
+	revisionsReplicasView := NewRevisionsReplicasView(v.app, app)
+	v.app.GetPages().AddPage("revisions_replicas", revisionsReplicasView.GetPrimitive(), true, true)
 }
 
 // startFilter starts the filter mode
@@ -379,14 +376,13 @@ func (v *ContainerAppsView) showHelp() {
 
   Navigation:
     ↑/↓         Navigate up/down
-    Enter       Show details
+    Enter       Show revisions
     Esc/q       Clear filter / Go back / Close dialogs
 
   Actions:
     r           Refresh list
-    d           Delete container app
-    l           View logs (coming soon)
-    s           Show details
+    d           Delete container app (disabled)
+    i           Show info/details
     /           Filter (coming soon)
     Ctrl+R      Restart container app
     Ctrl+S      Stop container app
@@ -395,6 +391,9 @@ func (v *ContainerAppsView) showHelp() {
     ?           Show this help
     q           Quit application
     Esc         Close any dialog
+
+  Log Navigation Flow:
+    Container App → Revisions/Replicas → Containers → Logs
 
 Note: Press Esc or q to close this help dialog`
 

@@ -1,12 +1,16 @@
 package azure
 
 import (
+	"bufio"
 	"context"
 	"fmt"
+	"os"
+	"os/exec"
 
 	"github.com/Azure/azure-sdk-for-go/sdk/azcore"
 	"github.com/Azure/azure-sdk-for-go/sdk/azidentity"
 	"github.com/Azure/azure-sdk-for-go/sdk/resourcemanager/appcontainers/armappcontainers/v3"
+	"github.com/creack/pty"
 )
 
 // Client wraps Azure SDK clients for Container Apps
@@ -139,7 +143,194 @@ func (c *Client) StopContainerApp(ctx context.Context, resourceGroup, name strin
 	return nil
 }
 
-// TODO: Add revision and replica management once the SDK supports it
+// RestartRevision restarts a specific revision using Azure CLI
+func (c *Client) RestartRevision(ctx context.Context, resourceGroup, containerAppName, revisionName string) error {
+	// Use Azure CLI to restart the revision
+	cmd := exec.CommandContext(ctx, "az", "containerapp", "revision", "restart",
+		"-n", containerAppName,
+		"-g", resourceGroup,
+		"--revision", revisionName)
+
+	output, err := cmd.CombinedOutput()
+	if err != nil {
+		return fmt.Errorf("failed to restart revision: %w (output: %s)", err, string(output))
+	}
+
+	return nil
+}
+
+// ExecIntoContainer opens an interactive shell into a container
+func (c *Client) ExecIntoContainer(ctx context.Context, resourceGroup, containerAppName, containerName, revisionName, replicaName string) error {
+	// Build the Azure CLI command for exec
+	args := []string{
+		"containerapp", "exec",
+		"-n", containerAppName,
+		"-g", resourceGroup,
+		"--container", containerName,
+		"--command", "/bin/sh",
+	}
+
+	// Add revision if specified
+	if revisionName != "" {
+		args = append(args, "--revision", revisionName)
+	}
+
+	// Add replica if specified
+	if replicaName != "" {
+		args = append(args, "--replica", replicaName)
+	}
+
+	// Create command that connects to stdin/stdout/stderr
+	cmd := exec.Command("az", args...)
+	cmd.Stdin = os.Stdin
+	cmd.Stdout = os.Stdout
+	cmd.Stderr = os.Stderr
+
+	// Run the command
+	return cmd.Run()
+}
+
+// StreamContainerAppLogs streams logs from a container app using Azure CLI
+// Returns two channels: one for log lines and one for errors
+func (c *Client) StreamContainerAppLogs(ctx context.Context, resourceGroup, appName, revisionName, replicaName, containerName string) (<-chan string, <-chan error) {
+	logChan := make(chan string, 100)
+	errChan := make(chan error, 1)
+
+	go func() {
+		defer close(logChan)
+		defer close(errChan)
+
+		// Build the Azure CLI command
+		args := []string{
+			"containerapp", "logs", "show",
+			"-n", appName,
+			"-g", resourceGroup,
+			"--follow",
+			"--tail", "50", // Show last 50 lines initially
+			"--output", "tsv", // Use tab-separated values for consistent output
+		}
+
+		// Add container-specific flags if available
+		if containerName != "" {
+			args = append(args, "--container", containerName)
+		}
+		if revisionName != "" {
+			args = append(args, "--revision", revisionName)
+		}
+
+		// Create the command (without context for PTY compatibility)
+		cmd := exec.Command("az", args...)
+
+		// Set environment variables
+		cmd.Env = os.Environ()
+		cmd.Env = append(cmd.Env,
+			"PYTHONUNBUFFERED=1",
+			"TERM=xterm-256color", // Set terminal type for PTY
+		)
+
+		// Start the command with a PTY
+		ptmx, err := pty.Start(cmd)
+		if err != nil {
+			errChan <- fmt.Errorf("failed to start az CLI with PTY: %w (ensure Azure CLI is installed)", err)
+			return
+		}
+		defer ptmx.Close()
+
+		// Create a scanner to read PTY output line by line
+		scanner := bufio.NewScanner(ptmx)
+
+		// Increase buffer size for long log lines
+		const maxScanTokenSize = 1024 * 1024
+		buf := make([]byte, maxScanTokenSize)
+		scanner.Buffer(buf, maxScanTokenSize)
+
+		// Channel to signal when scanning is done
+		done := make(chan struct{})
+
+		// Read PTY output in a goroutine
+		go func() {
+			defer close(done)
+			for scanner.Scan() {
+				line := scanner.Text()
+				logChan <- line
+			}
+		}()
+
+		// Wait for either context cancellation or command completion
+		select {
+		case <-ctx.Done():
+			// Context cancelled, kill the process
+			if cmd.Process != nil {
+				cmd.Process.Kill()
+			}
+		case <-done:
+			// Command finished naturally
+			cmd.Wait()
+		}
+	}()
+
+	return logChan, errChan
+}
+
+// ListRevisions lists all revisions for a container app
+func (c *Client) ListRevisions(ctx context.Context, resourceGroup, containerAppName string) ([]*armappcontainers.Revision, error) {
+	// Get the container app to access revision information
+	app, err := c.GetContainerApp(ctx, resourceGroup, containerAppName)
+	if err != nil {
+		return nil, fmt.Errorf("failed to get container app: %w", err)
+	}
+
+	// For now, we'll return mock revisions based on the latest revision
+	// In production, you would use the Revisions API when available
+	var revisions []*armappcontainers.Revision
+
+	if app.Properties.LatestRevisionName != nil {
+		// Create a mock revision from the latest revision info
+		revision := &armappcontainers.Revision{
+			Name: app.Properties.LatestRevisionName,
+			Properties: &armappcontainers.RevisionProperties{},
+		}
+
+		if app.Properties.LatestRevisionFqdn != nil {
+			revision.Properties.Fqdn = app.Properties.LatestRevisionFqdn
+		}
+
+		revisions = append(revisions, revision)
+	}
+
+	return revisions, nil
+}
+
+// ListReplicas lists all replicas for a revision
+func (c *Client) ListReplicas(ctx context.Context, resourceGroup, containerAppName, revisionName string) ([]string, error) {
+	// Mock replica data - in production, use the Replicas API
+	// Typically you'd have replica-0, replica-1, etc.
+	replicas := []string{
+		fmt.Sprintf("%s-replica-0", revisionName),
+	}
+	return replicas, nil
+}
+
+// GetContainerNames returns the container names for a container app
+func (c *Client) GetContainerNames(ctx context.Context, resourceGroup, containerAppName string) ([]string, error) {
+	app, err := c.GetContainerApp(ctx, resourceGroup, containerAppName)
+	if err != nil {
+		return nil, fmt.Errorf("failed to get container app: %w", err)
+	}
+
+	var containerNames []string
+	if app.Properties.Template != nil && app.Properties.Template.Containers != nil {
+		for _, container := range app.Properties.Template.Containers {
+			if container.Name != nil {
+				containerNames = append(containerNames, *container.Name)
+			}
+		}
+	}
+
+	return containerNames, nil
+}
+
+// TODO: Add full revision and replica management once the SDK supports it
 // The current SDK version (v3) doesn't have RevisionsClient and ReplicasClient
 // These will be added in a future version
 

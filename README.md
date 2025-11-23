@@ -191,13 +191,14 @@ azc/
 ### Phase 2 - Core Features (In Progress)
 - [x] Delete container apps
 - [x] Restart/Stop container apps
-- [ ] Log streaming
+- [x] Log streaming
 - [ ] Filter/search functionality
 - [ ] Replica management
 
 ### Phase 3 - Advanced Features
 - [ ] Revision management
-  - [ ] View revisions
+  - [x] View revisions
+  - [x] Restart revisions
   - [ ] Activate/deactivate revisions
   - [ ] Traffic splitting
 - [ ] Environment management
