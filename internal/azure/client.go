@@ -3,6 +3,7 @@ package azure
 import (
 	"bufio"
 	"context"
+	"encoding/json"
 	"fmt"
 	"os"
 	"os/exec"
@@ -188,6 +189,33 @@ func (c *Client) ExecIntoContainer(ctx context.Context, resourceGroup, container
 
 	// Run the command
 	return cmd.Run()
+}
+
+// Subscription represents an Azure subscription
+type Subscription struct {
+	ID        string `json:"id"`
+	Name      string `json:"name"`
+	TenantID  string `json:"tenantId"`
+	IsDefault bool   `json:"isDefault"`
+}
+
+// ListSubscriptions lists all Azure subscriptions using Azure CLI
+func (c *Client) ListSubscriptions(ctx context.Context) ([]Subscription, error) {
+	// Use Azure CLI to list subscriptions
+	cmd := exec.CommandContext(ctx, "az", "account", "list", "--output", "json")
+
+	output, err := cmd.CombinedOutput()
+	if err != nil {
+		return nil, fmt.Errorf("failed to list subscriptions: %w (output: %s)", err, string(output))
+	}
+
+	// Parse JSON output
+	var subscriptions []Subscription
+	if err := json.Unmarshal(output, &subscriptions); err != nil {
+		return nil, fmt.Errorf("failed to parse subscriptions: %w", err)
+	}
+
+	return subscriptions, nil
 }
 
 // StreamContainerAppLogs streams logs from a container app using Azure CLI

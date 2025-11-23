@@ -72,6 +72,9 @@ func (v *ContainerAppsView) setupTable() {
 			case 'i':
 				v.showDetails()
 				return nil
+			case 'c':
+				v.showSubscriptions()
+				return nil
 			case '/':
 				v.startFilter()
 				return nil
@@ -364,6 +367,12 @@ func (v *ContainerAppsView) showRevisions() {
 	v.app.GetPages().AddPage("revisions_replicas", revisionsReplicasView.GetPrimitive(), true, true)
 }
 
+// showSubscriptions shows the subscription selector
+func (v *ContainerAppsView) showSubscriptions() {
+	subscriptionsView := NewSubscriptionsView(v.app, v.refresh)
+	v.app.GetPages().AddPage("subscriptions", subscriptionsView.GetPrimitive(), true, true)
+}
+
 // startFilter starts the filter mode
 func (v *ContainerAppsView) startFilter() {
 	// TODO: Implement filter input
@@ -383,6 +392,7 @@ func (v *ContainerAppsView) showHelp() {
     r           Refresh list
     d           Delete container app (disabled)
     i           Show info/details
+    c           Change subscription
     /           Filter (coming soon)
     Ctrl+R      Restart container app
     Ctrl+S      Stop container app
