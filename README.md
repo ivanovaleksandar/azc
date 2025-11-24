@@ -23,7 +23,7 @@ A terminal UI for managing Azure Container Apps, inspired by [k9s](https://k9scl
 ### Prerequisites
 
 - Go 1.21 or later
-- Azure CLI (for authentication)
+- Azure CLI 
 
 ### Build from Source
 
@@ -48,41 +48,13 @@ go install github.com/azc/cmd/azc@latest
 az login
 ```
 
-### 2. Add a Context
-
-```bash
-# Add a context for an entire subscription
-azc context add my-prod xxxxxxxx-xxxx-xxxx-xxxx-xxxxxxxxxxxx
-
-# Or add a context for a specific resource group
-azc context add my-prod-rg xxxxxxxx-xxxx-xxxx-xxxx-xxxxxxxxxxxx my-resource-group
-```
-
-### 3. Start azc
+### 2. Start azc
 
 ```bash
 azc
 ```
 
 ## Usage
-
-### Context Management
-
-Contexts allow you to switch between different Azure subscriptions and resource groups.
-
-```bash
-# Add a new context
-azc context add <name> <subscription-id> [resource-group]
-
-# List all contexts
-azc context list
-
-# Switch to a context
-azc context use <name>
-
-# Delete a context
-azc context delete <name>
-```
 
 ### Keybindings
 
@@ -95,7 +67,8 @@ azc context delete <name>
 - `r` - Refresh container apps list
 - `d` - Delete selected container app
 - `s` - Show details of selected container app
-- `l` - View logs (coming soon)
+- `c` - Switch subscription
+- `l` - View logs 
 - `/` - Filter (coming soon)
 - `Ctrl+R` - Restart selected container app
 - `Ctrl+S` - Stop selected container app
@@ -150,35 +123,6 @@ keyBindings:
 3. **Azure CLI** - Credentials from `az login`
 4. **Azure PowerShell** - Credentials from Azure PowerShell
 
-The easiest method for local development is using Azure CLI:
-
-```bash
-az login
-```
-
-For automation/CI/CD, use Service Principal:
-
-```bash
-export AZURE_CLIENT_ID="your-client-id"
-export AZURE_CLIENT_SECRET="your-client-secret"
-export AZURE_TENANT_ID="your-tenant-id"
-```
-
-## Architecture
-
-```
-azc/
-├── cmd/azc/           # Main entry point
-├── internal/
-│   ├── azure/         # Azure SDK client wrappers
-│   ├── config/        # Configuration management
-│   ├── model/         # Data models
-│   ├── view/          # TUI views
-│   ├── app/           # Application state
-│   └── ui/            # UI components
-└── assets/            # Themes and resources
-```
-
 ## Roadmap
 
 ### Phase 1 - Foundation ✅
@@ -194,6 +138,7 @@ azc/
 - [x] Log streaming
 - [ ] Filter/search functionality
 - [ ] Replica management
+- [x] Subscription switching
 
 ### Phase 3 - Advanced Features
 - [ ] Revision management
@@ -253,7 +198,7 @@ This project is inspired by [k9s](https://github.com/derailed/k9s) by Fernand Ga
 
 ## Acknowledgments
 
-- [k9s](https://github.com/derailed/k9s) - For the inspiration and excellent UX design
+- [k9s](https://github.com/derailed/k9s) - This project borrows heavily from k9s, including core TUI patterns, navigation logic, keybinding systems, and UI components. Many functionalities are directly adapted from k9s to work with Azure Container Apps instead of Kubernetes.
 - [tview](https://github.com/rivo/tview) - For the amazing TUI framework
 - [Azure SDK for Go](https://github.com/Azure/azure-sdk-for-go) - For Azure integration
 
