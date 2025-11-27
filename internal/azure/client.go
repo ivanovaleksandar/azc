@@ -9,19 +9,23 @@ import (
 	"os/exec"
 
 	"github.com/Azure/azure-sdk-for-go/sdk/azcore"
+	"github.com/Azure/azure-sdk-for-go/sdk/azcore/arm"
+	"github.com/Azure/azure-sdk-for-go/sdk/azcore/policy"
 	"github.com/Azure/azure-sdk-for-go/sdk/azidentity"
 	"github.com/Azure/azure-sdk-for-go/sdk/resourcemanager/appcontainers/armappcontainers/v3"
+	"github.com/azc/internal/model"
 	"github.com/creack/pty"
 )
 
 // Client wraps Azure SDK clients for Container Apps
 type Client struct {
-	credential       azcore.TokenCredential
-	subscriptionID   string
-	containerApps    *armappcontainers.ContainerAppsClient
-	environments     *armappcontainers.ManagedEnvironmentsClient
-	jobs             *armappcontainers.JobsClient
-	daprComponents   *armappcontainers.DaprComponentsClient
+	credential        azcore.TokenCredential
+	subscriptionID    string
+	containerApps     *armappcontainers.ContainerAppsClient
+	environments      *armappcontainers.ManagedEnvironmentsClient
+	jobs              *armappcontainers.JobsClient
+	daprComponents    *armappcontainers.DaprComponentsClient
+	rateLimitCallback RateLimitCallback
 }
 
 // NewClient creates a new Azure client with default authentication
@@ -41,21 +45,43 @@ func NewClient(subscriptionID string) (*Client, error) {
 
 // NewClientWithCredential creates a new Azure client with a specific credential
 func NewClientWithCredential(subscriptionID string, cred azcore.TokenCredential) (*Client, error) {
-	clientFactory, err := armappcontainers.NewClientFactory(subscriptionID, cred, nil)
+	client := &Client{
+		credential:     cred,
+		subscriptionID: subscriptionID,
+	}
+
+	// Create client options with rate limit tracking policy
+	clientOptions := &arm.ClientOptions{
+		ClientOptions: azcore.ClientOptions{
+			PerCallPolicies: []policy.Policy{
+				NewRateLimitPolicy(subscriptionID, client.handleRateLimit),
+			},
+		},
+	}
+
+	clientFactory, err := armappcontainers.NewClientFactory(subscriptionID, cred, clientOptions)
 	if err != nil {
 		return nil, fmt.Errorf("failed to create client factory: %w", err)
 	}
 
-	client := &Client{
-		credential:       cred,
-		subscriptionID:   subscriptionID,
-		containerApps:    clientFactory.NewContainerAppsClient(),
-		environments:     clientFactory.NewManagedEnvironmentsClient(),
-		jobs:             clientFactory.NewJobsClient(),
-		daprComponents:   clientFactory.NewDaprComponentsClient(),
-	}
+	client.containerApps = clientFactory.NewContainerAppsClient()
+	client.environments = clientFactory.NewManagedEnvironmentsClient()
+	client.jobs = clientFactory.NewJobsClient()
+	client.daprComponents = clientFactory.NewDaprComponentsClient()
 
 	return client, nil
+}
+
+// SetRateLimitCallback sets the callback function for rate limit updates
+func (c *Client) SetRateLimitCallback(callback RateLimitCallback) {
+	c.rateLimitCallback = callback
+}
+
+// handleRateLimit is the internal callback that forwards rate limit info
+func (c *Client) handleRateLimit(subscriptionID string, info *model.RateLimitInfo) {
+	if c.rateLimitCallback != nil {
+		c.rateLimitCallback(subscriptionID, info)
+	}
 }
 
 // ListContainerApps lists all container apps in a resource group

@@ -3,27 +3,31 @@ package app
 import (
 	"context"
 	"fmt"
+	"os"
 	"sync"
 
 	"github.com/azc/internal/azure"
 	"github.com/azc/internal/config"
+	"github.com/azc/internal/model"
 	"github.com/gdamore/tcell/v2"
 	"github.com/rivo/tview"
 )
 
 // App represents the main application state
 type App struct {
-	ctx           context.Context
-	cancel        context.CancelFunc
-	tviewApp      *tview.Application
-	pages         *tview.Pages
-	config        *config.Config
-	azureClient   *azure.Client
-	mu            sync.RWMutex
-	currentView   string
-	statusBar     *tview.TextView
-	mainFlex      *tview.Flex
-	dialogOpen    bool
+	ctx              context.Context
+	cancel           context.CancelFunc
+	tviewApp         *tview.Application
+	pages            *tview.Pages
+	config           *config.Config
+	azureClient      *azure.Client
+	quotaTracker     *model.QuotaTracker
+	mu               sync.RWMutex
+	currentView      string
+	statusBar        *tview.TextView
+	mainFlex         *tview.Flex
+	dialogOpen       bool
+	statusUpdateLock sync.Mutex
 }
 
 // New creates a new application instance
@@ -36,22 +40,32 @@ func New() (*App, error) {
 		return nil, fmt.Errorf("failed to load config: %w", err)
 	}
 
+	fmt.Fprintf(os.Stderr, "[INIT] Creating app...\n")
+
 	app := &App{
-		ctx:      ctx,
-		cancel:   cancel,
-		tviewApp: tview.NewApplication(),
-		pages:    tview.NewPages(),
-		config:   cfg,
+		ctx:          ctx,
+		cancel:       cancel,
+		tviewApp:     tview.NewApplication(),
+		pages:        tview.NewPages(),
+		config:       cfg,
+		quotaTracker: model.NewQuotaTracker(),
 	}
+
+	fmt.Fprintf(os.Stderr, "[INIT] App created, initializing Azure client...\n")
 
 	// Initialize Azure client if we have a current context
 	if currentCtx := cfg.GetCurrentContext(); currentCtx != nil {
 		if err := app.initAzureClient(currentCtx.SubscriptionID); err != nil {
 			return nil, fmt.Errorf("failed to initialize Azure client: %w", err)
 		}
+		fmt.Fprintf(os.Stderr, "[INIT] Azure client initialized\n")
+	} else {
+		fmt.Fprintf(os.Stderr, "[INIT] No current context found\n")
 	}
 
+	fmt.Fprintf(os.Stderr, "[INIT] Setting up UI...\n")
 	app.setupUI()
+	fmt.Fprintf(os.Stderr, "[INIT] UI setup complete\n")
 
 	return app, nil
 }
@@ -63,6 +77,22 @@ func (a *App) initAzureClient(subscriptionID string) error {
 		return err
 	}
 
+	// Set rate limit callback to update quota tracker
+	client.SetRateLimitCallback(func(subID string, info *model.RateLimitInfo) {
+		if os.Getenv("AZC_DEBUG") != "" {
+			fmt.Fprintf(os.Stderr, "[APP] Callback invoked: subID=%s, reads=%d, writes=%d\n",
+				subID, info.SubscriptionReads, info.SubscriptionWrites)
+		}
+		a.quotaTracker.Update(subID, info)
+		if os.Getenv("AZC_DEBUG") != "" {
+			fmt.Fprintf(os.Stderr, "[APP] Quota tracker updated, calling updateStatusBar\n")
+		}
+		a.updateStatusBar()
+		if os.Getenv("AZC_DEBUG") != "" {
+			fmt.Fprintf(os.Stderr, "[APP] updateStatusBar completed\n")
+		}
+	})
+
 	a.mu.Lock()
 	a.azureClient = client
 	a.mu.Unlock()
@@ -72,10 +102,11 @@ func (a *App) initAzureClient(subscriptionID string) error {
 
 // setupUI sets up the main UI structure
 func (a *App) setupUI() {
-	// Create status bar
+	// Create status bar with initial quota info
+	initialStatus := a.getStatusText()
 	a.statusBar = tview.NewTextView().
 		SetDynamicColors(true).
-		SetText("[yellow]azc[-] - Azure Container Apps CLI | [green]?[-] help | [green]q[-] quit")
+		SetText(initialStatus)
 
 	// Create main flex layout
 	a.mainFlex = tview.NewFlex().
@@ -135,9 +166,53 @@ func (a *App) GetPages() *tview.Pages {
 
 // SetStatus updates the status bar text
 func (a *App) SetStatus(text string) {
+	a.statusUpdateLock.Lock()
+	defer a.statusUpdateLock.Unlock()
+
 	a.tviewApp.QueueUpdateDraw(func() {
+		a.statusBar.Clear()
 		a.statusBar.SetText(text)
 	})
+}
+
+// getStatusText returns the status bar text with quota information
+func (a *App) getStatusText() string {
+	a.mu.RLock()
+	client := a.azureClient
+	a.mu.RUnlock()
+
+	if client == nil {
+		if os.Getenv("AZC_DEBUG") != "" {
+			fmt.Fprintf(os.Stderr, "[APP] getStatusText: client is nil\n")
+		}
+		return "[yellow]azc[-] - Azure Container Apps CLI | [green]?[-] help | [green]q[-] quit"
+	}
+
+	subscriptionID := client.GetSubscriptionID()
+	quotaInfo, ok := a.quotaTracker.Get(subscriptionID)
+
+	if os.Getenv("AZC_DEBUG") != "" {
+		fmt.Fprintf(os.Stderr, "[APP] getStatusText: subID=%s, found=%v, quotaInfo=%+v\n",
+			subscriptionID, ok, quotaInfo)
+	}
+
+	if ok && quotaInfo != nil {
+		statusText := fmt.Sprintf("[yellow]azc[-] - Azure Container Apps CLI | %s | [green]?[-] help | [green]q[-] quit",
+			quotaInfo.FormatShort())
+		if os.Getenv("AZC_DEBUG") != "" {
+			fmt.Fprintf(os.Stderr, "[APP] getStatusText: returning with quota: %s\n", statusText)
+		}
+		return statusText
+	}
+	if os.Getenv("AZC_DEBUG") != "" {
+		fmt.Fprintf(os.Stderr, "[APP] getStatusText: returning N/A\n")
+	}
+	return "[yellow]azc[-] - Azure Container Apps CLI | [gray]Quota: N/A[-] | [green]?[-] help | [green]q[-] quit"
+}
+
+// updateStatusBar updates the status bar with quota information
+func (a *App) updateStatusBar() {
+	a.SetStatus(a.getStatusText())
 }
 
 // SwitchToView switches to a different view
