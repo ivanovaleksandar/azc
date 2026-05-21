@@ -106,6 +106,8 @@ func (a *App) setupUI() {
 	initialStatus := a.getStatusText()
 	a.statusBar = tview.NewTextView().
 		SetDynamicColors(true).
+		SetWrap(false).
+		SetTextAlign(tview.AlignLeft).
 		SetText(initialStatus)
 
 	// Create main flex layout
@@ -170,7 +172,6 @@ func (a *App) SetStatus(text string) {
 	defer a.statusUpdateLock.Unlock()
 
 	a.tviewApp.QueueUpdateDraw(func() {
-		a.statusBar.Clear()
 		a.statusBar.SetText(text)
 	})
 }
